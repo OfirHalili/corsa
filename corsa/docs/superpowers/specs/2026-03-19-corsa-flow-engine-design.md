@@ -52,13 +52,17 @@ Abstract base class with a single method: `execute(context, trace) -> context`.
 - Looks up the task handler from TaskRegistry
 - Runs the handler, stores the result at `context[step.id or step.task]`
 - Appends `{ id, type: "task", ok: true }` to the trace
+- Trace `id` uses `step.id`, falling back to `step.task`
 
 ### IfStep
 
 - Resolves left and right operands via PathResolver
 - Evaluates the condition using an operator map: `==`, `!=`, `>`, `>=`, `<`, `<=`
+- If a resolved operand is `None`, raises `FlowExecutionError`
 - Executes the `then` or `else` branch by calling FlowExecutor recursively
+- Empty or missing branch arrays are valid — they simply do nothing
 - Appends `{ id, type: "if", branch: "then" | "else" }` to the trace
+- Trace `id` uses `step.id`, falling back to `"if_<index>"` where index is the step's position
 
 ### StepFactory
 
@@ -124,12 +128,12 @@ Request -> Pydantic validation -> FlowExecutor.run(flow, context)
 
 pytest with FastAPI TestClient. AAA pattern with comment markers.
 
-### Happy path test
+### Happy path tests
 
-Sends the transaction review example from the assignment. Asserts:
-- `context.risk.riskScore` is correct
-- `context.notify` has `notified: true` and correct team
-- Trace entries match expected order and values
+1. **Transaction review flow** — the full example from the assignment (riskCheck + if + notify)
+2. **Simple notify flow** — a single notify task with no if branching
+
+Both assert context values and trace entries.
 
 ### Invalid case tests (parametrized)
 
@@ -137,9 +141,15 @@ Sends the transaction review example from the assignment. Asserts:
 - Unknown task name (e.g. `"unknownTask"`) -> 400
 - Unresolvable path (e.g. `"$.missing.field"`) -> 400
 
+### Edge case tests
+
+- Risk score clamping at upper boundary (amount=150000 -> clamped to 10)
+
 ## Key Design Decisions
 
-- **`math.ceil` for rounding** — always round up for risk scores (conservative approach), matching the assignment example output
+- **`math.ceil` for rounding** — the assignment says `round()`, but `round(2.25)` returns `2` in both Python and JavaScript, while the example output shows `riskScore: 3`. `math.ceil(2.25) = 3` matches the example. We prioritize matching the example output over the literal `round` wording. This means we always round up — a conservative approach for risk scoring.
 - **Strategy/Command pattern** — each step type is a class, allowing clean separation and extensibility
 - **Task registry as a dictionary** — simple mapping of task names to handler classes
 - **Recursive execution for `if` branches** — `then`/`else` arrays are executed by calling FlowExecutor again
+- **Duplicate context keys** — if two steps write to the same key (e.g., two `notify` tasks without `id`), the later one overwrites the earlier one. This is expected behavior.
+- **Extra fields in request** — silently ignored (Pydantic default behavior)
